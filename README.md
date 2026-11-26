@@ -6,6 +6,8 @@ An Android app that installs custom and official firmware on the **M-VAVE SMK-37
 No computer needed. That's the point: Windows and this keyboard don't always get along, but Android's
 built-in MIDI support talks to it just fine.
 
+<p align="center"><img src="docs/screenshot.png" width="300" alt="The app: the keyboard card, genkigenki's catalog of firmwares for the SMK-37 Elite, and the Install button"></p>
+
 > Unofficial and experimental. Not affiliated with M-VAVE, genkigenki, Baud Girl or any firmware author.
 > Installing firmware is at your own risk.
 
