@@ -124,8 +124,8 @@ Artifacts).
 Releases are built and signed by GitHub Actions, always with the same key, so new versions install over old
 ones. The key lives in the repository's secrets: `SIGNING_KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`,
 `SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`. To release, update `versionCode` / `versionName` in
-`app/build.gradle`, then push a tag like `v0.3.0`: a draft release with the signed APK appears under Releases,
-ready to publish.
+`app/build.gradle`, then go to **Actions → Release → Run workflow**. A draft release with the signed APK
+appears under Releases, tagged `v<versionName>`, ready to publish.
 
 ## Credits
 

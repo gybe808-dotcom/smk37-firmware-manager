@@ -1,8 +1,10 @@
 name: Release
 
-# Push a tag like v0.2.0 to build a signed APK and attach it to a draft release.
-# Check the draft on GitHub (Releases), then press Publish.
+# Actions > Release > Run workflow: builds the version in app/build.gradle (versionName), signs it,
+# and puts it in a draft release tagged v<versionName>. Check the draft under Releases, then press Publish.
+# (Pushing a tag like v0.3.0 does the same.)
 on:
+  workflow_dispatch:
   push:
     tags: ['v*']
 
@@ -14,6 +16,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Which version
+        run: |
+          V=$(sed -n "s/.*versionName '\(.*\)'.*/\1/p" app/build.gradle)
+          if [ -z "$V" ]; then echo "::error::no versionName in app/build.gradle"; exit 1; fi
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "v$V" ]; then
+            echo "::error::the tag $GITHUB_REF_NAME doesn't match versionName $V"; exit 1
+          fi
+          echo "TAG=v$V" >> "$GITHUB_ENV"
+          echo "Releasing v$V"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -40,15 +51,16 @@ jobs:
           export SIGNING_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
           gradle --no-daemon :app:assembleRelease
           rm -f "$RUNNER_TEMP/release.jks"
-          cp app/build/outputs/apk/release/app-release.apk "smk37-firmware-manager-${GITHUB_REF_NAME}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "smk37-firmware-manager-${TAG}.apk"
       - name: Check the signature
         run: |
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          "$APKSIGNER" verify --print-certs "smk37-firmware-manager-${GITHUB_REF_NAME}.apk"
+          "$APKSIGNER" verify --print-certs "smk37-firmware-manager-${TAG}.apk"
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "smk37-firmware-manager-${GITHUB_REF_NAME}.apk" \
-            --draft --title "SMK-37 Firmware Manager ${GITHUB_REF_NAME#v}" \
+          gh release create "$TAG" "smk37-firmware-manager-${TAG}.apk" \
+            --target "$GITHUB_SHA" \
+            --draft --title "SMK-37 Firmware Manager ${TAG#v}" \
             --notes "Download the .apk below and open it on your Android phone. See the README for how to use it."
