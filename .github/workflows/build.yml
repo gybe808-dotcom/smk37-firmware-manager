@@ -1,0 +1,47 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-core:
+    name: Protocol tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Get genkigenki's packages to test against
+        run: git clone --depth 1 https://github.com/genkigenki/smk37 /tmp/smk37
+      - name: Compile the core and the tests
+        run: |
+          mkdir -p /tmp/cls
+          javac -d /tmp/cls app/src/main/java/org/smk37/fwmanager/core/*.java \
+            tests/CrossCheck.java tests/CatalogCheck.java tests/org/smk37/fwmanager/core/SimTest.java
+      - name: Catalog check (every package's SHA-256, size, identity, checksums)
+        run: java -cp /tmp/cls CatalogCheck /tmp/smk37 | tee /tmp/catalog.txt && ! grep -q MISMATCH /tmp/catalog.txt
+      - name: Simulated keyboard
+        run: java -cp /tmp/cls org.smk37.fwmanager.core.SimTest /tmp/smk37/firmware
+
+  apk:
+    name: APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - name: Build the debug APK
+        run: gradle --no-daemon :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smk37-firmware-manager-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk

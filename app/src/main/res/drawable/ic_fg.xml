@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- a small keyboard: white keys with black keys on top -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#F2F2F2" android:pathData="M30,40h48v28h-48z" />
+    <path android:fillColor="#1E1E28" android:pathData="M39.5,40h1v28h-1zM49.5,40h1v28h-1zM59.5,40h1v28h-1zM69.5,40h1v28h-1z" />
+    <path android:fillColor="#1E1E28" android:pathData="M36,40h7v16h-7zM46,40h7v16h-7zM66,40h7v16h-7z" />
+    <path android:fillColor="#5FD7FF" android:pathData="M30,34h48v3h-48z" />
+</vector>

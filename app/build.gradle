@@ -1,0 +1,29 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'org.smk37.fwmanager'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'org.smk37.fwmanager'
+        minSdk 26          // Android 8.0+ (MIDI service, java.nio.file)
+        targetSdk 35
+        versionCode 2
+        versionName '0.2.0'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// No libraries: the app uses only the Android framework.

@@ -1,0 +1,134 @@
+# SMK-37 Firmware Manager
+
+An Android app that installs custom and official firmware on the **M-VAVE SMK-37 Elite / Pro**, the
+**EROK MKE-P37**, the **Donner Starrykey-37 Play** and the **M-VAVE FM-1**, from your phone, over a USB cable.
+
+No computer needed. That's the point: Windows and this keyboard don't always get along, but Android's
+built-in MIDI support talks to it just fine.
+
+> Unofficial and experimental. Not affiliated with M-VAVE, genkigenki, Baud Girl or any firmware author.
+> Installing firmware is at your own risk.
+
+## What it does
+
+- **genkigenki's catalog, built in.** Every firmware on [genkigenki's SMK37 site](https://genkigenki.github.io/smk37/)
+  (Makkuro37, Vector37, Speak37, Snoop37, X0X, ChoralRoot, ORBIT and more), filtered for your model, with
+  descriptions and source links. Packages are downloaded from his site when you install them and checked
+  against the SHA-256 his site lists.
+- **Your own files.** Import any `.fwsc` package, like M-VAVE's official firmware or
+  [Baud Girl's SMK-37+VA](https://baudgirl.com/work/SMK-37+VA). Each file is checked when you import it: which
+  keyboard it's for, official or custom, and whether its internal checksums agree.
+- **Install**, with progress, through the keyboard's own update mode (the same method as genkigenki's web
+  installer).
+- **Resume** an update that was interrupted (for example, a cable that came loose).
+- **Check keyboard** shows what firmware it runs, or whether it's stuck in update mode.
+
+## Get the app
+
+1. Download the latest `.apk` from the [Releases](../../releases) page.
+2. Open it on your phone. Android asks you to allow installs from that source: allow it, then tap **Install**.
+   Play Protect may warn about an unknown app: choose **Install anyway** (it says that about anything not from
+   the Play Store).
+
+Needs Android 8.0 or newer with USB host support (nearly every phone), and a **USB-C OTG** cable or adapter.
+
+## Using it
+
+1. Connect the keyboard to the phone. Close other MIDI apps and any Chrome tab using the keyboard.
+2. Tap **Check keyboard**. The dot turns green and shows the firmware, for example `SMK-37 Elite_016`.
+3. Pick a firmware in **Catalog** or **My files**, and tap **Install**. Keep the cable connected and the app
+   open until it says Done.
+
+Tap a selected firmware again (or tap and hold) for its details. The **⋮** menu has Resume, the log, and
+"Allow other update modes".
+
+### Baud Girl's SMK-37+VA
+
+Her package is built in M-VAVE's own layout and brings its own update mode, so the app asks you to
+**Allow and install** it. Two things to know:
+
+- A first install of SMK-37+VA **erases the preset bank**. Her own web installer backs presets up first and puts
+  them back afterwards. This app doesn't. After installing, open
+  [her install page](https://baudgirl.com/work/SMK-37+VA/install) in Chrome on the phone: it finds SMK-37+VA
+  with empty presets and offers **Install the factory presets** (or your backup file, if you have one).
+- Her Device Manager page adds the 8-Bit and Virtual Analog preset packs.
+
+### Getting back to stock
+
+Import M-VAVE's official firmware for your model (for the Elite: `SMK-37 Elite` V016, from M-VAVE's download
+page) under **My files**, and install it.
+
+## Before you experiment: get a safety net
+
+Strongly recommended, from Chrome on your phone, with
+[M-Flasher for the web](https://jvitkauskas.github.io/m-apps/flasher/web/) by jvitkauskas:
+
+1. **Save a full backup** of the keyboard's flash (presets included).
+2. **Install m-bootloader.** Then holding **SEQ REC** at power-on gives download mode, and **SEQ PLAY** gives a
+   recovery menu, even if no firmware starts.
+
+M-Flasher's web version is a beta: read its notes first. With m-bootloader installed, M-VAVE's own updater may
+stop with `FAILED -5` (nothing changes). M-Flasher can install the firmware instead.
+
+## Safety rules
+
+The app refuses before sending anything if:
+
+- the file's checksums don't agree (damaged download)
+- the package is for another device (FM-1 and SMK-37 firmware never mix; Elite / Pro / MKE-P37 builds are the
+  same keyboard under different names, and are allowed)
+- the keyboard runs M-VAVE firmware older than V016 (update with M-VAVE's updater first)
+- the keyboard runs a firmware with its own updater (ChanceTheMaker's `SMK-37_9xx` builds)
+
+If the keyboard switches to an update mode the app doesn't know, it stops **before writing** and names it in
+the log. Writing to it needs "Allow other update modes", which turns itself off when the app closes.
+
+**Limits:** no preset backup, and no reading of the installed firmware (the update protocol can't). Use
+M-Flasher for full backups.
+
+## How it works
+
+The keyboard speaks a SysEx protocol over USB-MIDI (M-UPGRADE compatible): the running firmware checks the
+package and restarts into its update loader, which then asks for the firmware piece by piece and writes it.
+The flashing code is a Java port of the installer used on genkigenki's site (from Felucca / SLOOP by Leo
+Kuroshita, GPL-3.0), on Android's `android.media.midi`.
+
+- `app/src/main/java/org/smk37/fwmanager/core/`: the protocol, the `.fwsc` format and the catalog, in plain
+  Java with no Android code, so it can be tested on any computer.
+- `app/src/main/java/org/smk37/fwmanager/`: the Android side (MIDI, storage, screens).
+
+### Tests
+
+Every push runs them on GitHub Actions. To run them yourself (JDK 17+):
+
+```sh
+git clone --depth 1 https://github.com/genkigenki/smk37 /tmp/smk37
+mkdir -p /tmp/cls
+javac -d /tmp/cls app/src/main/java/org/smk37/fwmanager/core/*.java \
+  tests/CrossCheck.java tests/CatalogCheck.java tests/org/smk37/fwmanager/core/SimTest.java
+java -cp /tmp/cls CatalogCheck /tmp/smk37                                 # every catalog package verified
+java -cp /tmp/cls CrossCheck /tmp/smk37/firmware                          # compare with the JavaScript's output
+java -cp /tmp/cls org.smk37.fwmanager.core.SimTest /tmp/smk37/firmware    # a simulated keyboard, 15 scenarios
+```
+
+`SimTest` takes an optional second argument, the path to Baud Girl's `SMK-37VA-102.fwsc`, for her scenarios.
+
+### Building
+
+Open the folder in Android Studio and use **Build → Generate App Bundles or APKs → Generate APKs**. No
+libraries besides the Android framework. GitHub Actions also builds a debug APK on every push (under the run's
+Artifacts).
+
+## Credits
+
+- **Leo Kuroshita (@kurogedelic), Hügelton Instruments**: the Felucca / SLOOP installer this app's flashing code
+  is ported from.
+- **genkigenki**: the SMK-37 ports and the catalog the app reads.
+- **jvitkauskas**: M-Flasher and m-bootloader, the safety net.
+- **Baud Girl (Madeline)**: SMK-37+VA.
+- And every firmware author in the catalog: each firmware is theirs, under its own license.
+
+## License
+
+GPL-3.0-only (see [LICENSE](LICENSE)), because the protocol code is derived from a GPL-3.0 installer.
+Firmware packages are not part of this repository: the app downloads them from their publishers.

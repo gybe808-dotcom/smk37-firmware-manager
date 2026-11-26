@@ -1,0 +1,19 @@
+# Gradle / Android Studio
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.kotlin/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Built apps and signing keys: never commit
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Test output
+/tmp/
