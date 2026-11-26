@@ -119,6 +119,14 @@ Open the folder in Android Studio and use **Build → Generate App Bundles or AP
 libraries besides the Android framework. GitHub Actions also builds a debug APK on every push (under the run's
 Artifacts).
 
+### Releases (for the maintainer)
+
+Releases are built and signed by GitHub Actions, always with the same key, so new versions install over old
+ones. The key lives in the repository's secrets: `SIGNING_KEYSTORE_BASE64`, `SIGNING_STORE_PASSWORD`,
+`SIGNING_KEY_ALIAS`, `SIGNING_KEY_PASSWORD`. To release, update `versionCode` / `versionName` in
+`app/build.gradle`, then push a tag like `v0.3.0`: a draft release with the signed APK appears under Releases,
+ready to publish.
+
 ## Credits
 
 - **Leo Kuroshita (@kurogedelic), Hügelton Instruments**: the Felucca / SLOOP installer this app's flashing code

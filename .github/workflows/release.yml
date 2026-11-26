@@ -1,0 +1,54 @@
+name: Release
+
+# Push a tag like v0.2.0 to build a signed APK and attach it to a draft release.
+# Check the draft on GitHub (Releases), then press Publish.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - name: Check the signing secrets are set
+        env:
+          KS: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KS" ]; then
+            echo "::error::The repository has no SIGNING_KEYSTORE_BASE64 secret. Add the signing secrets first (README: Releases)."
+            exit 1
+          fi
+      - name: Build the signed APK
+        env:
+          KS: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"
+          export SIGNING_KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+          gradle --no-daemon :app:assembleRelease
+          rm -f "$RUNNER_TEMP/release.jks"
+          cp app/build/outputs/apk/release/app-release.apk "smk37-firmware-manager-${GITHUB_REF_NAME}.apk"
+      - name: Check the signature
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs "smk37-firmware-manager-${GITHUB_REF_NAME}.apk"
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "smk37-firmware-manager-${GITHUB_REF_NAME}.apk" \
+            --draft --title "SMK-37 Firmware Manager ${GITHUB_REF_NAME#v}" \
+            --notes "Download the .apk below and open it on your Android phone. See the README for how to use it."
