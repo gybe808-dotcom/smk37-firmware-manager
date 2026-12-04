@@ -24,6 +24,9 @@ built-in MIDI support talks to it just fine.
   installer).
 - **Resume** an update that was interrupted (for example, a cable that came loose).
 - **Check keyboard** shows what firmware it runs, or whether it's stuck in update mode.
+- **Backups.** Saves the keyboard's whole memory (firmware, patches, patterns, settings) from the phone, checked
+  against the chip's own checksum, in M-Flasher's format. Restore it later with M-Flasher to get everything back
+  exactly as it was.
 
 ## Get the app
 
@@ -43,6 +46,25 @@ Needs Android 8.0 or newer with USB host support (nearly every phone), and a **U
 
 Tap a selected firmware again (or tap and hold) for its details. The **⋮** menu has Resume, the log, and
 "Allow other update modes".
+
+### Backups
+
+**Backups → Back up keyboard.** The firmware can't read its own memory over MIDI, so the app sends it a small
+helper (m-bootloader's stage, about 8 KB) through its update route. The keyboard restarts into it, the app
+reads the whole 1 MB and checks it against the chip's own CRC-32, then sends the keyboard back to its firmware.
+Your firmware, patches and settings stay as they are. With m-bootloader installed, it can also read from
+m-bootloader's MIDI MODE (hold **SEQ PLAY** at power-on), even with no working firmware.
+
+- Backups are kept in the app. Use **Details → Save a copy** to put one somewhere safe (Google Drive,
+  Downloads): uninstalling the app deletes its backups.
+- The `.bin` is the raw flash, as M-Flasher saves it. **To restore**, use M-Flasher
+  ([on a computer](https://github.com/jvitkauskas/m-flasher), or
+  [in Chrome](https://jvitkauskas.github.io/m-apps/flasher/web/)) → Restore a backup. The app doesn't restore
+  (yet).
+- A backup brings back *everything* as it was, firmware included. It can't move patches from one firmware to
+  another: each firmware stores them its own way.
+- It can't start on ChanceTheMaker's `SMK-37_9xx` firmware, whose updater only takes its own packages: use
+  m-bootloader's MIDI mode or M-Flasher there.
 
 ### Baud Girl's SMK-37+VA
 
@@ -85,8 +107,8 @@ The app refuses before sending anything if:
 If the keyboard switches to an update mode the app doesn't know, it stops **before writing** and names it in
 the log. Writing to it needs "Allow other update modes", which turns itself off when the app closes.
 
-**Limits:** no preset backup, and no reading of the installed firmware (the update protocol can't). Use
-M-Flasher for full backups.
+**Limits:** installing doesn't back up presets by itself: make a backup first (Backups tab). Backups are
+restored with M-Flasher.
 
 ## How it works
 
@@ -111,7 +133,10 @@ javac -d /tmp/cls app/src/main/java/org/smk37/fwmanager/core/*.java \
 java -cp /tmp/cls CatalogCheck /tmp/smk37                                 # every catalog package verified
 java -cp /tmp/cls CrossCheck /tmp/smk37/firmware                          # compare with the JavaScript's output
 java -cp /tmp/cls org.smk37.fwmanager.core.SimTest /tmp/smk37/firmware    # a simulated keyboard, 15 scenarios
+java -cp /tmp/cls org.smk37.fwmanager.core.BackupSimTest app/src/main/assets/mboot   # backups, 14 checks
 ```
+
+(Add `tests/org/smk37/fwmanager/core/BackupSimTest.java` to the `javac` line for the last one.)
 
 `SimTest` takes an optional second argument, the path to Baud Girl's `SMK-37VA-102.fwsc`, for her scenarios.
 
@@ -134,7 +159,9 @@ appears under Releases, tagged `v<versionName>`, ready to publish.
 - **Leo Kuroshita (@kurogedelic), Hügelton Instruments**: the Felucca / SLOOP installer this app's flashing code
   is ported from.
 - **genkigenki**: the SMK-37 ports and the catalog the app reads.
-- **jvitkauskas**: M-Flasher and m-bootloader, the safety net.
+- **Julius Vitkauskas (jvitkauskas)**: M-Flasher and m-bootloader, the safety net. The backup code is ported
+  from M-Flasher for the web, and the backup helper in `app/src/main/assets/mboot` is m-bootloader's stage (MIT
+  License, see the `LICENSE.txt` there).
 - **Baud Girl (Madeline)**: SMK-37+VA.
 - And every firmware author in the catalog: each firmware is theirs, under its own license.
 

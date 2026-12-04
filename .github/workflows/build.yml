@@ -21,11 +21,14 @@ jobs:
         run: |
           mkdir -p /tmp/cls
           javac -d /tmp/cls app/src/main/java/org/smk37/fwmanager/core/*.java \
-            tests/CrossCheck.java tests/CatalogCheck.java tests/org/smk37/fwmanager/core/SimTest.java
+            tests/CrossCheck.java tests/CatalogCheck.java tests/org/smk37/fwmanager/core/SimTest.java \
+            tests/org/smk37/fwmanager/core/BackupSimTest.java
       - name: Catalog check (every package's SHA-256, size, identity, checksums)
         run: java -cp /tmp/cls CatalogCheck /tmp/smk37 | tee /tmp/catalog.txt && ! grep -q MISMATCH /tmp/catalog.txt
       - name: Simulated keyboard
         run: java -cp /tmp/cls org.smk37.fwmanager.core.SimTest /tmp/smk37/firmware
+      - name: Simulated keyboard, backups
+        run: java -cp /tmp/cls org.smk37.fwmanager.core.BackupSimTest app/src/main/assets/mboot
 
   apk:
     name: APK

@@ -35,6 +35,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.smk37.fwmanager.core.Backup;
 import org.smk37.fwmanager.core.Catalog;
 import org.smk37.fwmanager.core.Fwsc;
 import org.smk37.fwmanager.core.InstallException;
@@ -51,17 +52,23 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends Activity {
-    private static final int PICK = 1;
-    private static final int M_RESUME = 1, M_ALLOW = 2, M_UPDATE = 3, M_LOG = 4, M_ABOUT = 5;
+    private static final int PICK = 1, EXPORT = 2;
+    private static final int M_RESUME = 1, M_ALLOW = 2, M_UPDATE = 3, M_LOG = 4, M_ABOUT = 5, M_BACKUP = 6;
 
-    /** One row of the list: a catalog package or a file of the user's own. */
+    /** One row of the list: a catalog package, a file of the user's own, or a backup. */
     private static final class Item {
         final Catalog.Entry entry; final Catalog.Variant variant;   // catalog
         final FirmwareLibrary.Entry file;                            // my files
-        Item(Catalog.Entry e, Catalog.Variant v) { entry = e; variant = v; file = null; }
-        Item(FirmwareLibrary.Entry f) { entry = null; variant = null; file = f; }
-        String title() { return entry != null ? entry.name : file.file.getName().replaceFirst("(?i)\\.fwsc$", ""); }
-        String key() { return entry != null ? "c:" + entry.id : "f:" + file.file.getName(); }
+        final BackupStore.Entry backup;                              // backups
+        Item(Catalog.Entry e, Catalog.Variant v) { entry = e; variant = v; file = null; backup = null; }
+        Item(FirmwareLibrary.Entry f) { entry = null; variant = null; file = f; backup = null; }
+        Item(BackupStore.Entry b) { entry = null; variant = null; file = null; backup = b; }
+        String title() {
+            if (entry != null) return entry.name;
+            if (backup != null) return backup.firmware.isEmpty() ? backup.name() : backup.firmware;
+            return file.file.getName().replaceFirst("(?i)\\.fwsc$", "");
+        }
+        String key() { return entry != null ? "c:" + entry.id : backup != null ? "b:" + backup.bin.getName() : "f:" + file.file.getName(); }
     }
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -69,16 +76,18 @@ public class MainActivity extends Activity {
     private AndroidMidiBus bus;
     private FirmwareLibrary lib;
     private CatalogStore store;
+    private BackupStore backups;
+    private BackupStore.Entry pendingExport;
     private SharedPreferences prefs;
     private final List<Item> items = new ArrayList<>();
-    private boolean catalogMode = true, allowOther = false;
+    private boolean catalogMode = true, backupsTab = false, allowOther = false;
     private volatile boolean busy = false;
     private Proto.Identity lastId;
     private String model;            // the site's model key: elite, pro, mke, fm1
     private String selectedKey;      // the selected row (Item.key)
     private final StringBuilder log = new StringBuilder();
 
-    private TextView kbDot, kbTitle, kbSub, btnCheck, btnModel, tabCatalog, tabFiles, listInfo, listAction;
+    private TextView kbDot, kbTitle, kbSub, btnCheck, btnModel, tabCatalog, tabFiles, tabBackups, listInfo, listAction;
     private TextView selTitle, selSub, btnInstall, stepText, allowNote, btnMenu;
     private ListView list;
     private RowAdapter adapter;
@@ -90,6 +99,7 @@ public class MainActivity extends Activity {
         bus = new AndroidMidiBus(this);
         lib = new FirmwareLibrary(this);
         store = new CatalogStore(this);
+        backups = new BackupStore(this);
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         model = prefs.getString("model", "elite");
         edgeToEdge();
@@ -181,10 +191,13 @@ public class MainActivity extends Activity {
         seg.setPadding(dp(4), dp(4), dp(4), dp(4));
         tabCatalog = segment("Catalog");
         tabFiles = segment("My files");
+        tabBackups = segment("Backups");
         tabCatalog.setOnClickListener(v -> { if (!busy) showMode(true); });
         tabFiles.setOnClickListener(v -> { if (!busy) showMode(false); });
+        tabBackups.setOnClickListener(v -> { if (!busy) showBackups(); });
         seg.addView(tabCatalog, Ui.weight(1));
         seg.addView(tabFiles, Ui.weight(1));
+        seg.addView(tabBackups, Ui.weight(1));
         root.addView(seg, Ui.margins(this, Ui.fill(), 16, 14, 16, 0));
 
         // list header: count + action
@@ -192,7 +205,7 @@ public class MainActivity extends Activity {
         listInfo = Ui.oneLine(Ui.text(this, "", 12.5f, Ui.TEXT3, false));   // always one line: the list never moves
         lh.addView(listInfo, Ui.weight(1));
         listAction = Ui.link(this, "");
-        listAction.setOnClickListener(v -> { if (busy) return; if (catalogMode) refreshCatalog(); else pick(); });
+        listAction.setOnClickListener(v -> { if (busy) return; if (backupsTab) backupHelp(); else if (catalogMode) refreshCatalog(); else pick(); });
         lh.addView(listAction, Ui.wrap());
         root.addView(lh, Ui.margins(this, Ui.fill(), 20, 6, 10, 2));
 
@@ -243,7 +256,7 @@ public class MainActivity extends Activity {
         allowNote.setVisibility(View.GONE);
         idlePanel.addView(allowNote, Ui.margins(this, Ui.fill(), 0, 6, 0, 0));
         btnInstall = Ui.primaryButton(this, "Install");
-        btnInstall.setOnClickListener(v -> startInstall(false));
+        btnInstall.setOnClickListener(v -> { if (backupsTab) confirmBackup(); else startInstall(false); });
         idlePanel.addView(btnInstall, Ui.margins(this, Ui.fill(), 0, 12, 0, 0));
         bottom.addView(idlePanel, Ui.fill());
 
@@ -280,8 +293,8 @@ public class MainActivity extends Activity {
     }
 
     private void styleTabs() {
-        for (TextView t : new TextView[]{ tabCatalog, tabFiles }) {
-            boolean on = (t == tabCatalog) == catalogMode;
+        for (TextView t : new TextView[]{ tabCatalog, tabFiles, tabBackups }) {
+            boolean on = backupsTab ? t == tabBackups : catalogMode ? t == tabCatalog : t == tabFiles;
             t.setTextColor(on ? Ui.ACCENT : Ui.TEXT2);
             t.setBackground(on ? Ui.round(this, Ui.ACCENT_DIM, 11, 0, 0) : Ui.touchable(this, 0x00000000, 11, 0, 0));
         }
@@ -306,11 +319,12 @@ public class MainActivity extends Activity {
             LinearLayout top = Ui.row(MainActivity.this);
             TextView name = Ui.oneLine(Ui.text(MainActivity.this, it.title(), 16, Ui.TEXT, true));
             top.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            String ver = it.entry != null ? "v" + it.entry.version : it.file.pkg != null ? it.file.pkg.product : "";
+            String ver = it.entry != null ? "v" + it.entry.version : it.backup != null ? backupDate(it.backup) : it.file.pkg != null ? it.file.pkg.product : "";
             if (!ver.isEmpty()) top.addView(Ui.oneLine(Ui.text(MainActivity.this, ver, 12.5f, Ui.TEXT3, false)), Ui.margins(MainActivity.this, Ui.wrap(), 10, 0, 0, 0));
             card.addView(top, Ui.fill());
 
             String desc = it.entry != null ? it.entry.description
+                    : it.backup != null ? "Firmware, patches and settings" + (it.backup.unitId.isEmpty() ? "" : " · unit " + it.backup.unitId.substring(0, Math.min(8, it.backup.unitId.length())))
                     : it.file.pkg == null ? "Not usable: " + it.file.error
                     : it.file.pkg.isOfficial() ? "Official M-Vave firmware" : it.file.pkg.isFm1() ? "FM-1 firmware" : "Custom firmware";
             if (!desc.isEmpty()) {
@@ -329,6 +343,10 @@ public class MainActivity extends Activity {
                         : Ui.chip(MainActivity.this, "Download", Ui.TEXT2));
                 if (!it.entry.tag.isEmpty()) bs.add(Ui.chip(MainActivity.this, it.entry.tag, Ui.TEXT3));
                 if (it.entry.warn != null) bs.add(Ui.chip(MainActivity.this, "⚠ Read first", Ui.WARN));
+            } else if (it.backup != null) {
+                bs.add(it.backup.complete() && !it.backup.crc.isEmpty() ? Ui.chip(MainActivity.this, "✓ Verified", Ui.GOOD) : Ui.chip(MainActivity.this, "Incomplete", Ui.BAD));
+                bs.add(Ui.chip(MainActivity.this, (it.backup.size / 1024) + " KB", Ui.TEXT3));
+                if (it.backup.loader.contains("MIDI mode")) bs.add(Ui.chip(MainActivity.this, "MIDI mode", Ui.TEXT3));
             } else if (it.file.pkg != null) {
                 Fwsc.Package p = it.file.pkg;
                 bs.add(p.filesOk ? Ui.chip(MainActivity.this, "✓ Checksums OK", Ui.GOOD) : Ui.chip(MainActivity.this, "✗ Damaged", Ui.BAD));
@@ -345,8 +363,10 @@ public class MainActivity extends Activity {
 
     private void showMode(boolean catalog) {
         catalogMode = catalog;
+        backupsTab = false;
         styleTabs();
         listAction.setText(catalog ? "Update" : "+ Import");
+        btnInstall.setText("Install");
         items.clear();
         if (catalog) {
             Catalog c = store.catalog();
@@ -368,6 +388,27 @@ public class MainActivity extends Activity {
         updateSelection();
     }
 
+    private void showBackups() {
+        catalogMode = false;
+        backupsTab = true;
+        styleTabs();
+        listAction.setText("How it works");
+        btnInstall.setText("Back up keyboard");
+        items.clear();
+        for (BackupStore.Entry e : backups.list()) items.add(new Item(e));
+        listInfo.setText(items.isEmpty() ? "No backups yet" : items.size() + (items.size() == 1 ? " backup" : " backups") + " · newest first");
+        if (selected() == null) selectedKey = null;
+        adapter.notifyDataSetChanged();
+        list.setSelection(0);
+        updateSelection();
+    }
+
+    private static String backupDate(BackupStore.Entry b) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(\\d{4})(\\d{2})(\\d{2})-(\\d{2})(\\d{2})").matcher(b.saved);
+        if (m.find()) return m.group(1) + "-" + m.group(2) + "-" + m.group(3) + " " + m.group(4) + ":" + m.group(5);
+        return DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(b.modified));
+    }
+
     private Item selected() {
         if (selectedKey == null) return null;
         for (Item it : items) if (it.key().equals(selectedKey)) return it;
@@ -376,6 +417,14 @@ public class MainActivity extends Activity {
 
     private void updateSelection() {
         Item it = selected();
+        allowNote.setVisibility(allowOther && !backupsTab ? View.VISIBLE : View.GONE);
+        if (backupsTab) {
+            selTitle.setText(it != null ? it.title() + "  ·  " + backupDate(it.backup) : "Back up this keyboard");
+            selSub.setText(it != null ? "Tap Details to save a copy or remove it" : "The whole flash: firmware, patches and settings");
+            btnInstall.setAlpha(busy ? 0.4f : 1f);
+            btnInstall.setEnabled(!busy);
+            return;
+        }
         if (it == null) {
             selTitle.setText(items.isEmpty() && !catalogMode ? "No files yet" : "Choose a firmware");
             selSub.setText(items.isEmpty() && !catalogMode ? "Tap + Import to add a .fwsc file" : "Tap one in the list");
@@ -386,14 +435,13 @@ public class MainActivity extends Activity {
         }
         btnInstall.setAlpha(it == null || busy ? 0.4f : 1f);
         btnInstall.setEnabled(it != null && !busy);
-        allowNote.setVisibility(allowOther ? View.VISIBLE : View.GONE);
     }
 
     private void setBusy(boolean b) {
         busy = b;
         idlePanel.setVisibility(b ? View.GONE : View.VISIBLE);
         busyPanel.setVisibility(b ? View.VISIBLE : View.GONE);
-        for (TextView t : new TextView[]{ btnCheck, btnModel, listAction, btnMenu, tabCatalog, tabFiles }) { t.setEnabled(!b); t.setAlpha(b ? 0.45f : 1f); }
+        for (TextView t : new TextView[]{ btnCheck, btnModel, listAction, btnMenu, tabCatalog, tabFiles, tabBackups }) { t.setEnabled(!b); t.setAlpha(b ? 0.45f : 1f); }
         if (b) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         updateSelection();
@@ -419,6 +467,7 @@ public class MainActivity extends Activity {
         m.add(0, M_RESUME, 0, "Resume an interrupted update");
         m.add(0, M_ALLOW, 1, "Allow other update modes").setCheckable(true).setChecked(allowOther);
         m.add(0, M_UPDATE, 2, "Update catalog from genkigenki's site");
+        m.add(0, M_BACKUP, 2, "Back up keyboard");
         m.add(0, M_LOG, 3, "Show log");
         m.add(0, M_ABOUT, 4, "About");
         pm.setOnMenuItemClickListener(this::onMenu);
@@ -436,10 +485,12 @@ public class MainActivity extends Activity {
                         .setNegativeButton("Cancel", null).show();
                 return true;
             case M_UPDATE: refreshCatalog(); return true;
+            case M_BACKUP: showBackups(); confirmBackup(); return true;
             case M_LOG: showLog(); return true;
             case M_ABOUT:
                 alert("SMK-37 Firmware Manager", "Installs firmware on the M-Vave SMK-37 Pro / Elite, MKE-P37, Starrykey 37 Play and FM-1 over USB.\n\n"
                         + "Flashing code ported from the Felucca / SLOOP installer (Leo Kuroshita, GPL-3.0) as used on genkigenki's SMK37 site. "
+                        + "Backups: ported from M-Flasher for the web, with m-bootloader's helper (Julius Vitkauskas, MIT License). "
                         + "Catalog firmwares belong to their authors, under their own licenses.\n\nUnofficial and experimental. Use at your own risk.\n\nLicense: GPL-3.0-only");
                 return true;
         }
@@ -490,6 +541,7 @@ public class MainActivity extends Activity {
     // ---- details, import, remove --------------------------------------------------------------------------------
 
     private void showDetails(Item it) {
+        if (it.backup != null) { showBackupDetails(it); return; }
         StringBuilder m = new StringBuilder();
         if (it.entry != null) {
             Catalog.Entry e = it.entry; Catalog.Variant v = it.variant;
@@ -551,6 +603,19 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == EXPORT) {
+            BackupStore.Entry e = pendingExport;
+            pendingExport = null;
+            if (res != RESULT_OK || data == null || data.getData() == null || e == null) return;
+            try {
+                backups.export(e, data.getData());
+                log("saved a copy of " + e.bin.getName());
+                Toast.makeText(this, "Copy saved", Toast.LENGTH_SHORT).show();
+            } catch (Exception ex) {
+                alert("Not saved", "The copy couldn't be written there (" + ex.getMessage() + "). The backup is still in the app.");
+            }
+            return;
+        }
         if (req != PICK || res != RESULT_OK || data == null) return;
         List<Uri> uris = new ArrayList<>();
         if (data.getClipData() != null) for (int i = 0; i < data.getClipData().getItemCount(); i++) uris.add(data.getClipData().getItemAt(i).getUri());
@@ -738,6 +803,129 @@ public class MainActivity extends Activity {
                 alert("Error", ex.toString());
             } finally { ui.post(() -> setBusy(false)); }
         });
+    }
+
+    // ---- backups --------------------------------------------------------------------------------------------
+
+    private String appVersion() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (Exception e) { return "?"; }
+    }
+
+    private void backupHelp() {
+        alert("Backups", "A backup is the keyboard's whole memory (1 MB): the firmware, your patches, patterns and settings, exactly as they are. "
+                + "Restoring it brings everything back together, for example after trying another firmware.\n\n"
+                + "How: the firmware can't read its own memory over MIDI, so the app sends it a small helper (about 8 KB, from m-bootloader) through its update route. "
+                + "The keyboard restarts into the helper, the app reads everything and checks it against the chip's own checksum, then the keyboard goes back to its firmware. "
+                + "Your firmware, patches and settings stay as they are.\n\n"
+                + "With m-bootloader installed, you can also back up from its MIDI MODE (hold SEQ PLAY at power-on), even with no firmware.\n\n"
+                + "Backups are saved in M-Flasher's format. To restore one, use M-Flasher (on a computer, or in Chrome at jvitkauskas.github.io/m-apps/flasher/web/). "
+                + "Save copies somewhere safe: Details → Save a copy.");
+    }
+
+    private void confirmBackup() {
+        if (busy) return;
+        StringBuilder m = new StringBuilder();
+        String id = lastId == null ? null : lastId.text;
+        if (id != null) {
+            String why = Backup.cannotStart(id);
+            if (why != null && !id.toLowerCase(Locale.ROOT).startsWith("ota-")) { alert("Can't back up from here", "Not on this firmware: " + why); return; }
+            m.append("Keyboard: ").append(id).append("\n\n");
+        }
+        m.append("Saves the keyboard's whole memory: firmware, patches, patterns and settings.\n\n");
+        m.append("•  The keyboard takes a small helper (about 8 KB) through its update route and restarts into it. Your firmware and settings stay as they are.\n");
+        m.append("•  Reading takes a few minutes. Keep the cable connected and the app open.\n");
+        m.append("•  Then the keyboard goes back to its firmware by itself (or switch it off and on).\n");
+        if (id != null && !Backup.routeTested(id) && Backup.cannotStart(id) == null)
+            m.append("\n⚠ The helper hasn't been tried on ").append(id).append(" yet. M-Vave's firmware takes it; custom firmware may refuse it (nothing changes then).\n");
+        if (id == null) m.append("\nTip: tap Check keyboard first, so the app can tell you whether this firmware takes the helper.\n");
+        dialog().setTitle("Back up the keyboard?").setMessage(m.toString())
+                .setPositiveButton("Back up", (d, w) -> runBackup())
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void runBackup() {
+        setBusy(true);
+        progress.setIndeterminate(false);
+        progress.setProgress(0);
+        stepText.setText("Looking for the keyboard…");
+        log("backup: start");
+        Backup.Listener l = new Backup.Listener() {
+            @Override public void step(String step, long n, long total) { ui.post(() -> showBackupStep(step, n, total)); }
+            @Override public void log(String line) { MainActivity.this.log(line); }
+        };
+        worker.execute(() -> {
+            try {
+                Backup.Result r = new Backup(bus, l, backups.packages()).run(new Backup.Options());
+                BackupStore.Entry e = backups.save(r, appVersion());
+                log("backup saved: " + e.bin.getName() + ", SHA-256 " + r.sha256);
+                ui.post(() -> {
+                    selectedKey = "b:" + e.bin.getName();
+                    showBackups();
+                    if (r.firmware != null) setKeyboard(Ui.GOOD, r.firmware, "Backed up just now");
+                    dialog().setTitle("Backup saved")
+                            .setMessage("The keyboard's whole memory (" + r.flash.length / 1024 + " KB) was read and checked against the chip's own checksum, in "
+                                    + r.millis / 1000 + " s.\n\nIt's kept in the app. Save a copy somewhere safe too, like Google Drive: if the app is uninstalled, its backups go with it.")
+                            .setPositiveButton("Save a copy…", (d, w) -> exportBackup(e))
+                            .setNegativeButton("Later", null).show();
+                });
+            } catch (InstallException ex) {
+                log("backup stopped (" + ex.code + "): " + ex.getMessage());
+                alert("Backup not made", ex.getMessage());
+            } catch (InterruptedException ignored) {
+            } catch (Exception ex) {
+                log("backup error: " + ex);
+                alert("Backup not made", ex.toString());
+            } finally { ui.post(() -> setBusy(false)); }
+        });
+    }
+
+    private void showBackupStep(String step, long n, long total) {
+        switch (step) {
+            case "helper":
+                progress.setProgress((int) (total > 0 ? n * 1000 / total : 0));
+                stepText.setText("Sending the backup helper…");
+                break;
+            case "restart": progress.setProgress(0); stepText.setText("The keyboard restarts into the helper…"); break;
+            case "wait":    stepText.setText("Waiting for the helper… " + n + " s"); break;
+            case "read":
+                progress.setProgress((int) (total > 0 ? n * 1000 / total : 0));
+                stepText.setText("Reading the memory · " + (total > 0 ? n * 100 / total : 0) + "%");
+                break;
+            case "check":   stepText.setText("Checking against the chip's own checksum…"); break;
+            case "back":    stepText.setText("Sending the keyboard back to its firmware… " + n + " s"); break;
+            case "done":    progress.setProgress(1000); stepText.setText("Backup done"); break;
+            default:        stepText.setText(step);
+        }
+    }
+
+    private void showBackupDetails(Item it) {
+        BackupStore.Entry b = it.backup;
+        String m = "Saved: " + backupDate(b)
+                + "\nFirmware: " + (b.firmware.isEmpty() ? "unknown" : b.firmware)
+                + "\nSize: " + b.size + " bytes" + (b.complete() ? "" : " (not a full backup!)")
+                + (b.crc.isEmpty() ? "" : "\nCRC-32: " + b.crc + " (matched the chip's)")
+                + (b.unitId.isEmpty() ? "" : "\nUnit: " + b.unitId)
+                + (b.loader.isEmpty() ? "" : "\nRead by: " + b.loader)
+                + "\nFile: " + b.bin.getName()
+                + "\n\nTo restore it, use M-Flasher (computer, or Chrome: jvitkauskas.github.io/m-apps/flasher/web/) and choose Restore a backup.";
+        dialog().setTitle(it.title()).setMessage(m)
+                .setPositiveButton("Save a copy…", (d, w) -> exportBackup(b))
+                .setNeutralButton("Close", null)
+                .setNegativeButton("Remove", (d, w) -> dialog().setTitle("Remove this backup?")
+                        .setMessage("It's deleted from the app. Copies you saved elsewhere stay.")
+                        .setPositiveButton("Remove", (x, y) -> { backups.delete(b); if (it.key().equals(selectedKey)) selectedKey = null; showBackups(); })
+                        .setNegativeButton("Cancel", null).show())
+                .show();
+    }
+
+    private void exportBackup(BackupStore.Entry e) {
+        pendingExport = e;
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/octet-stream");
+        i.putExtra(Intent.EXTRA_TITLE, e.bin.getName());
+        startActivityForResult(i, EXPORT);
     }
 
     @Override public void onBackPressed() {
